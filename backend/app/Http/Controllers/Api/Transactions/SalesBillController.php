@@ -63,32 +63,44 @@ class SalesBillController extends Controller
         }
 
         $columns = $this->columnList('salesm');
+
         $select = ['s.slno', 's.billno', 's.tdate'];
-        foreach (['custcode', 'smcode', 'counter', 'netamt', 'billamt', 'taxamt', 'discount',
-                  'roundoff', 'cash', 'bank', 'credit', 'billtype', 'cancelled', 'qtn'] as $c) {
-            if (in_array($c, $columns, true)) {
-                $select[] = 's.' . $c;
+        foreach ([
+            'custcode', 'custname', 'mobno', 'smcode', 'counter', 'saletype',
+            'billamt', 'netamt', 'staxamt', 'discount', 'discamt', 'round',
+            'advance', 'sretamt', 'status', 'control',
+        ] as $column) {
+            if (in_array($column, $columns, true)) {
+                $select[] = 's.' . $column;
             }
         }
 
         $query = DB::table('salesm as s')
             ->select($select)
-            ->selectRaw("TRIM(COALESCE(c.name, '')) as customer_name")
+            ->selectRaw("TRIM(COALESCE(c.name, '')) as client_name")
             ->leftJoin('clients as c', DB::raw('UPPER(TRIM(c.code))'), '=', DB::raw('UPPER(TRIM(s.custcode))'));
 
-        // Quotations and invoices live in the same table, separated by `qtn`.
-        if (in_array('qtn', $columns, true)) {
-            $wantQuotation = $request->boolean('quotation');
-            $query->where(function ($q) use ($wantQuotation): void {
-                $wantQuotation
-                    ? $q->whereRaw("UPPER(TRIM(COALESCE(qtn, ''))) = ?", ['Y'])
-                    : $q->where(fn ($w) => $w->whereNull('qtn')->orWhereRaw("UPPER(TRIM(COALESCE(qtn, ''))) <> ?", ['Y']));
-            });
+        /*
+         * Quotations and invoices share `salesm`. The discriminator is `control`, not a
+         * flag column: SalesBillController::quotationList() selects `control = 2`, and
+         * invoices are everything else. There is no `qtn` column in this schema.
+         */
+        if (in_array('control', $columns, true)) {
+            $request->boolean('quotation')
+                ? $query->where('s.control', 2)
+                : $query->where(function ($q): void {
+                    $q->whereNull('s.control')->orWhere('s.control', '<>', 2);
+                });
         }
 
-        if (in_array('cancelled', $columns, true) && !$request->boolean('include_cancelled')) {
+        /*
+         * Cancellation is `status = 0` (SalesBillController lines 609, 699, 4331), not a
+         * `cancelled` column. Cancelled bills are hidden unless asked for, because a
+         * register that silently includes them overstates the period.
+         */
+        if (in_array('status', $columns, true) && !$request->boolean('include_cancelled')) {
             $query->where(function ($q): void {
-                $q->whereNull('s.cancelled')->orWhereRaw("UPPER(TRIM(COALESCE(s.cancelled, ''))) <> ?", ['Y']);
+                $q->whereNull('s.status')->orWhere('s.status', '<>', 0);
             });
         }
 
@@ -101,43 +113,59 @@ class SalesBillController extends Controller
             $query->whereDate('s.tdate', '<=', $to);
         }
 
-        foreach (['customer' => 's.custcode', 'salesman' => 's.smcode', 'counter' => 's.counter', 'bill_type' => 's.billtype'] as $param => $column) {
+        foreach (['customer' => 's.custcode', 'salesman' => 's.smcode', 'counter' => 's.counter'] as $param => $column) {
             $value = trim((string) $request->query($param, ''));
             if ($value !== '' && in_array(substr($column, 2), $columns, true)) {
                 $query->whereRaw(Legacy::keyMatch($column), [Legacy::key($value)]);
             }
         }
 
-        $this->applySearch($query, (string) $request->query('search', ''), ['s.billno', 'c.name', 'c.mobile']);
-        $this->applySort($query, $request, [
+        $this->applySearch($query, (string) $request->query('search', ''), array_values(array_filter([
+            's.billno',
+            in_array('custname', $columns, true) ? 's.custname' : null,
+            in_array('mobno', $columns, true) ? 's.mobno' : null,
+            'c.name',
+        ])));
+
+        $this->applySort($query, $request, array_filter([
             'date' => 's.tdate',
             'bill_no' => 's.billno',
-            'amount' => 's.netamt',
-            'customer' => 'c.name',
+            'amount' => in_array('netamt', $columns, true) ? 's.netamt' : null,
+            'customer' => in_array('custname', $columns, true) ? 's.custname' : 'c.name',
             'slno' => 's.slno',
-        ], 'date');
+        ]), 'date');
 
         $page = $this->fetchPage($query, $request);
 
-        // Totals for the whole filtered set, not just this page — the legacy register
-        // footer shows period totals. `select()` replaces the column list rather than
-        // appending, which would mix aggregates with plain columns and no GROUP BY.
+        /*
+         * Period totals for the whole filtered set, which is what a register footer
+         * means — summing the visible page would understate it.
+         *
+         * `select()` replaces the column list; `selectRaw()` would append aggregates to
+         * the plain columns, which MySQL rejects without a GROUP BY.
+         */
+        $sum = fn (string $column) => in_array($column, $columns, true)
+            ? "COALESCE(SUM(s.{$column}), 0)"
+            : '0';
+
         $totals = (clone $query)->reorder()->select(DB::raw(
             'COUNT(*) as bills, '
-            . (in_array('netamt', $columns, true) ? 'COALESCE(SUM(s.netamt),0)' : '0') . ' as net_amount, '
-            . (in_array('taxamt', $columns, true) ? 'COALESCE(SUM(s.taxamt),0)' : '0') . ' as tax_amount, '
-            . (in_array('discount', $columns, true) ? 'COALESCE(SUM(s.discount),0)' : '0') . ' as discount'
+            . $sum('netamt') . ' as net_amount, '
+            . $sum('billamt') . ' as gross_amount, '
+            . $sum('staxamt') . ' as tax_amount, '
+            . $sum('discount') . ' as discount'
         ))->first();
 
         return ApiResponse::page(
-            $page['rows']->map(fn ($r) => $this->shape($r))->all(),
+            $page['rows']->map(fn ($row) => $this->shape($row))->all(),
             $page['total'],
             $page['page'],
             $page['per_page'],
-            'Sales bill list',
+            $request->boolean('quotation') ? 'Quotation list' : 'Sales bill list',
             ['totals' => [
                 'bills' => (int) ($totals->bills ?? 0),
                 'net_amount' => (float) ($totals->net_amount ?? 0),
+                'gross_amount' => (float) ($totals->gross_amount ?? 0),
                 'tax_amount' => (float) ($totals->tax_amount ?? 0),
                 'discount' => (float) ($totals->discount ?? 0),
             ]]
@@ -278,25 +306,31 @@ class SalesBillController extends Controller
     {
         $g = fn (string $k, mixed $d = null) => property_exists($r, $k) ? $r->{$k} : $d;
 
+        // `custname` is denormalised onto salesm; `clients.name` is the current master
+        // value. The bill's own copy wins, because that is what was printed on it.
+        $customer = trim((string) $g('custname', '')) ?: trim((string) $g('client_name', ''));
+
         return [
             'slno' => (int) $g('slno', 0),
             'bill_no' => trim((string) $g('billno', '')),
             'date' => $g('tdate'),
             'customer_code' => trim((string) $g('custcode', '')),
-            'customer_name' => trim((string) $g('customer_name', '')),
+            'customer_name' => $customer,
+            'mobile' => trim((string) $g('mobno', '')),
             'salesman' => trim((string) $g('smcode', '')),
             'counter' => trim((string) $g('counter', '')),
-            'bill_type' => trim((string) $g('billtype', '')),
+            'sale_type' => trim((string) $g('saletype', '')),
+            'gross_amount' => (float) $g('billamt', 0),
             'net_amount' => (float) $g('netamt', 0),
-            'bill_amount' => (float) $g('billamt', 0),
-            'tax_amount' => (float) $g('taxamt', 0),
+            'tax_amount' => (float) $g('staxamt', 0),
             'discount' => (float) $g('discount', 0),
-            'round_off' => (float) $g('roundoff', 0),
-            'cash' => (float) $g('cash', 0),
-            'bank' => (float) $g('bank', 0),
-            'credit' => (float) $g('credit', 0),
-            'is_quotation' => strtoupper(trim((string) $g('qtn', ''))) === 'Y',
-            'is_cancelled' => strtoupper(trim((string) $g('cancelled', ''))) === 'Y',
+            'round_off' => (float) $g('round', 0),
+            'advance' => (float) $g('advance', 0),
+            'return_amount' => (float) $g('sretamt', 0),
+            'control' => (int) $g('control', 1),
+            // control = 2 marks a quotation; status = 0 marks a cancelled document.
+            'is_quotation' => (int) $g('control', 1) === 2,
+            'is_cancelled' => $g('status') !== null && (int) $g('status') === 0,
         ];
     }
 }

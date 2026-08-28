@@ -138,30 +138,74 @@ class MetaController extends Controller
         return $out;
     }
 
-    /** Today's metal rates — every transaction screen opens with these. */
+    /**
+     * Today's metal rates — every transaction screen opens with these.
+     *
+     * The column → label mapping is taken from {@see \App\Http\Controllers\RateController}
+     * rather than restated here, so the front end labels a rate exactly as the Rate
+     * History screen does. Guessing at column names (`goldrate22k` rather than `grate`)
+     * would silently show nothing.
+     *
+     * @return array{date: string|null, rates: list<array{key: string, label: string, value: float, decimals: int}>}
+     */
     private function currentRates(): array
     {
         try {
             if (!$this->hasTable('ratehistory')) {
-                return [];
+                return ['date' => null, 'rates' => []];
             }
 
             $row = DB::table('ratehistory')->orderByDesc('tdate')->first();
             if ($row === null) {
-                return [];
+                return ['date' => null, 'rates' => []];
             }
 
-            $out = ['date' => $row->tdate ?? null];
-            foreach ((array) $row as $k => $v) {
-                if ($k === 'tdate') {
+            $columns = $this->columnList('ratehistory');
+            $out = [];
+
+            foreach (self::rateColumns() as $definition) {
+                if (!in_array($definition['key'], $columns, true)) {
                     continue;
                 }
-                $out[strtolower($k)] = is_numeric($v) ? (float) $v : (is_string($v) ? trim($v) : $v);
+
+                $value = (float) ($row->{$definition['key']} ?? 0);
+                if ($value <= 0) {
+                    continue;   // a zero rate is "not set", not "free"
+                }
+
+                $out[] = $definition + ['value' => round($value, $definition['decimals'])];
             }
 
-            return $out;
-        } catch (Throwable) {
-            return [];
+            return ['date' => $row->tdate ?? null, 'rates' => $out];
+        } catch (Throwable $e) {
+            report($e);
+
+            return ['date' => null, 'rates' => []];
         }
+    }
+
+    /**
+     * Mirrors RateController::historyColumns(). Kept in step by
+     * MetaConfigTest::test_rate_columns_match_the_rate_history_screen().
+     *
+     * @return list<array{key: string, label: string, decimals: int}>
+     */
+    public static function rateColumns(): array
+    {
+        return [
+            ['key' => 'grate', 'label' => '22K Gold', 'decimals' => 2],
+            ['key' => 'g18rate', 'label' => '18K', 'decimals' => 2],
+            ['key' => 'g14rate', 'label' => '14K', 'decimals' => 2],
+            ['key' => 'g9rate', 'label' => '9K', 'decimals' => 2],
+            ['key' => 'g4rate', 'label' => '4K', 'decimals' => 2],
+            ['key' => 'ograte', 'label' => 'Old Gold (OG)', 'decimals' => 2],
+            ['key' => 'srate', 'label' => 'Silver', 'decimals' => 2],
+            ['key' => 'osrate', 'label' => 'Old Silver', 'decimals' => 2],
+            ['key' => 'thrate', 'label' => 'TH Rate', 'decimals' => 3],
+            ['key' => 'prate', 'label' => 'Platinum', 'decimals' => 2],
+            ['key' => 'jrate', 'label' => 'Smith', 'decimals' => 2],
+            ['key' => 'bulrate', 'label' => 'Bullion', 'decimals' => 2],
+            ['key' => 'bultouch', 'label' => 'Touch', 'decimals' => 3],
+        ];
     }
 }

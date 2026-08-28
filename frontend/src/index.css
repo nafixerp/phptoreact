@@ -1,0 +1,123 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html {
+    -webkit-text-size-adjust: 100%;
+  }
+
+  body {
+    @apply bg-surface-sunken text-[14px] text-brand-900 antialiased;
+    font-family: theme('fontFamily.sans');
+  }
+
+  /* Numeric columns only line up with tabular figures. */
+  .num {
+    font-variant-numeric: tabular-nums;
+    @apply text-right font-mono;
+  }
+
+  :focus-visible {
+    @apply outline-none ring-2 ring-brand-400 ring-offset-1;
+  }
+}
+
+@layer components {
+  .panel {
+    @apply rounded-lg border border-line bg-surface shadow-panel;
+  }
+
+  .panel-head {
+    @apply flex items-center justify-between gap-3 border-b border-line bg-surface-muted px-3 py-2 text-sm font-semibold text-brand-700;
+  }
+
+  .field-label {
+    @apply block text-xs font-semibold text-brand-700;
+  }
+
+  .field-control {
+    @apply h-9 w-full rounded-md border border-line-strong bg-white px-2.5 text-sm text-brand-900
+           placeholder:text-brand-300
+           focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-400/25
+           disabled:cursor-not-allowed disabled:bg-surface-sunken disabled:text-brand-400;
+  }
+
+  .field-error {
+    @apply mt-1 text-xs text-danger-text;
+  }
+
+  .btn {
+    @apply inline-flex h-9 select-none items-center justify-center gap-1.5 rounded-md border px-3
+           text-xs font-bold transition-colors
+           disabled:cursor-not-allowed disabled:opacity-55;
+  }
+
+  .btn-primary {
+    @apply btn border-brand-600 bg-brand-600 text-white hover:bg-brand-700 hover:border-brand-700;
+  }
+
+  .btn-secondary {
+    @apply btn border-line-strong bg-surface-muted text-brand-700 hover:bg-brand-50;
+  }
+
+  .btn-danger {
+    @apply btn border-danger-border bg-danger-bg text-danger-text hover:bg-red-100;
+  }
+
+  .btn-ghost {
+    @apply btn border-transparent bg-transparent text-brand-600 hover:bg-brand-50;
+  }
+
+  .badge {
+    @apply inline-flex items-center rounded-full px-2 py-0.5 text-2xs font-bold;
+  }
+}
+
+/*
+ * Print layout.
+ *
+ * Invoices, vouchers and statements are printed constantly, and the existing
+ * system relies on the browser's own print-to-PDF. Everything chrome-related is
+ * hidden so the printed page carries only the document.
+ */
+@media print {
+  .no-print,
+  nav,
+  aside,
+  header.app-header {
+    display: none !important;
+  }
+
+  .print-only {
+    display: block !important;
+  }
+
+  body {
+    background: #fff !important;
+    font-size: 11px;
+  }
+
+  .panel {
+    border: none !important;
+    box-shadow: none !important;
+  }
+
+  /* Never split a table row or a totals block across pages. */
+  tr,
+  .print-keep {
+    break-inside: avoid;
+  }
+
+  thead {
+    display: table-header-group;
+  }
+
+  @page {
+    margin: 10mm;
+  }
+}
+
+.print-only {
+  display: none;
+}

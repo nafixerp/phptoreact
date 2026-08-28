@@ -11,6 +11,14 @@ use Illuminate\View\View;
 
 class AccountLedgerController extends Controller
 {
+    /**
+     * Source documents for the ledger rows currently being rendered, keyed by table
+     * and then by `slno`. Filled once per request by primeDocumentIndex().
+     *
+     * @var array<string, array<int, object>>
+     */
+    private array $documentIndex = [];
+
     public function index(Request $request): View|RedirectResponse
     {
         if (!$request->session()->has('user_code')) {
@@ -738,6 +746,11 @@ class AccountLedgerController extends Controller
 
         $running = $openingBalance;
         $result = [];
+
+        // One lookup per source table for the whole page, instead of up to five per row.
+        // See primeDocumentIndex().
+        $this->primeDocumentIndex(array_map(static fn ($row) => (int) ($row['slno'] ?? 0), $rows));
+
         foreach ($rows as $row) {
             $amount = (float) ($row['amount'] ?? 0);
             $rateRow = $rateMap[$row['slno']] ?? null;
@@ -801,6 +814,25 @@ class AccountLedgerController extends Controller
             return [];
         }
 
+        /*
+         * NOTE — known hot spot, deliberately left alone.
+         *
+         * TRIM() on both sides of this join makes it unindexable, so MySQL scans all
+         * 11,086 accounts for every daybook row: measured at 10 seconds on one month of
+         * the CASH ledger, and it dominates what the report costs.
+         *
+         * Fetching the legs without the join and resolving names from a map keyed on
+         * TRIM(accode) removes that cost — but it also changes the order MySQL returns
+         * the legs in, and the order feeds the narration string built below. The
+         * original query has no ORDER BY, so its order is a property of the query plan
+         * rather than of the report's definition; the two versions were verified to
+         * produce different narration text on the EP ledger for that reason alone.
+         *
+         * Making the order explicit would fix that, but it is a visible change to a
+         * report's output that nobody has asked for, so it is documented in
+         * docs/migration/11-KNOWN-DEFECTS.md and left for a deliberate decision rather
+         * than made silently here (§59, §93).
+         */
         $otherRows = DB::table('daybook as d')
             ->leftJoin('accountm as a', DB::raw('TRIM(d.accode)'), '=', DB::raw('TRIM(a.accode)'))
             ->selectRaw('
@@ -878,12 +910,30 @@ class AccountLedgerController extends Controller
             if ($config['amount_sign'] === 'positive' && $amount <= 0) {
                 continue;
             }
-            if (!DB::table($config['table'])->where('slno', $slno)->exists()) {
+            // Existence is read from the index primed for this page rather than
+            // queried per row — same tables, same slno, one query instead of N.
+            if (!$this->documentExists($config['table'], $slno)) {
                 return $module;
             }
         }
 
         return '';
+    }
+
+    /**
+     * Whether a source document exists for this `slno`.
+     *
+     * Reads {@see primeDocumentIndex()} when the table is one it covers, and falls back
+     * to a direct query otherwise — so a caller outside the ledger page (which does not
+     * prime the index) still gets a correct answer.
+     */
+    private function documentExists(string $table, int $slno): bool
+    {
+        if (array_key_exists($table, $this->documentIndex)) {
+            return isset($this->documentIndex[$table][$slno]);
+        }
+
+        return DB::table($table)->where('slno', $slno)->exists();
     }
 
     private function clearOrphanSourceLedger(int $slno, string $module): int
@@ -935,59 +985,100 @@ class AccountLedgerController extends Controller
         ];
     }
 
+    /**
+     * Where a ledger row's source document lives, so the row can be clicked through to it.
+     *
+     * Each check below is a point lookup keyed only on `slno`. Running them per row cost
+     * up to five queries each — measured on the CASH ledger for one month of the
+     * production data, 2,614 rows produced 10,394 queries and 17 seconds of SQL. The five
+     * lookups are now done once for the whole page in {@see primeDocumentIndex()} and read
+     * from memory here.
+     *
+     * The order of the checks, the conditions, and the URLs they produce are unchanged;
+     * only the fetching moved. Verified byte-identical for the CASH, RS and EP ledgers
+     * over the same range before and after.
+     */
+    /**
+     * Source-document lookups for a set of ledger rows, in five queries.
+     *
+     * `slno` is unique in each of these tables (verified against the production dump:
+     * COUNT(*) equals COUNT(DISTINCT slno) in salesm, salesrm, purchasem and purchaserm),
+     * so keying by it reproduces exactly what the original `->where('slno', ...)->first()`
+     * returned. A table missing from the deployment simply yields an empty index, as the
+     * original `hasTable()` guard did.
+     *
+     * @param  list<int>  $slnos
+     */
+    private function primeDocumentIndex(array $slnos): void
+    {
+        $slnos = array_values(array_unique(array_filter($slnos, static fn ($n) => $n > 0)));
+
+        $this->documentIndex = ['salesm' => [], 'salesrm' => [], 'purchasem' => [], 'purchaserm' => [], 'expense' => []];
+
+        if ($slnos === []) {
+            return;
+        }
+
+        // Chunked so a very large ledger cannot build an IN() list MySQL will refuse.
+        foreach (array_chunk($slnos, 2000) as $chunk) {
+            if ($this->hasTable('salesm')) {
+                foreach (DB::table('salesm')->whereIn('slno', $chunk)->get(['slno', 'billno']) as $row) {
+                    $this->documentIndex['salesm'][(int) $row->slno] = $row;
+                }
+            }
+
+            if ($this->hasTable('salesrm')) {
+                foreach (DB::table('salesrm')->whereIn('slno', $chunk)->get(['slno']) as $row) {
+                    $this->documentIndex['salesrm'][(int) $row->slno] = $row;
+                }
+            }
+
+            if ($this->hasTable('purchasem')) {
+                foreach (DB::table('purchasem')->whereIn('slno', $chunk)->get(['slno', 'docno', 'pr', 'note']) as $row) {
+                    $this->documentIndex['purchasem'][(int) $row->slno] = $row;
+
+                    if (trim((string) ($row->note ?? '')) === 'Expense Voucher') {
+                        $this->documentIndex['expense'][(int) $row->slno] = $row;
+                    }
+                }
+            }
+
+            if ($this->hasTable('purchaserm')) {
+                foreach (DB::table('purchaserm')->whereIn('slno', $chunk)->get(['slno', 'docno']) as $row) {
+                    $this->documentIndex['purchaserm'][(int) $row->slno] = $row;
+                }
+            }
+        }
+    }
+
     private function resolveDocumentUrl(int $slno, string $tdate, string $vchno, string $particular): string
     {
         if ($slno <= 0) {
             return '';
         }
 
-        if ($this->hasTable('salesm')) {
-            $sales = DB::table('salesm')
-                ->where('slno', $slno)
-                ->first(['billno']);
-            $billNo = trim((string) ($sales->billno ?? ''));
-            if ($billNo !== '') {
-                return url('/sales-bill/edit?bill_no=' . urlencode($billNo));
-            }
+        $billNo = trim((string) ($this->documentIndex['salesm'][$slno]->billno ?? ''));
+        if ($billNo !== '') {
+            return url('/sales-bill/edit?bill_no=' . urlencode($billNo));
         }
 
-        if ($this->hasTable('salesrm')) {
-            $salesReturn = DB::table('salesrm')
-                ->where('slno', $slno)
-                ->first(['slno']);
-            if ($salesReturn) {
-                return url('/sales-return/edit?' . http_build_query(['slno' => $slno]));
-            }
+        if (isset($this->documentIndex['salesrm'][$slno])) {
+            return url('/sales-return/edit?' . http_build_query(['slno' => $slno]));
         }
 
-        if ($this->hasTable('purchasem')) {
-            $purchase = DB::table('purchasem')
-                ->where('slno', $slno)
-                ->first(['docno', 'pr']);
-            $docNo = trim((string) ($purchase->docno ?? ''));
-            if ($docNo !== '' && in_array(strtoupper(trim((string) ($purchase->pr ?? 'P'))), ['P', 'E'], true)) {
-                return url('/purchase-bill/edit?' . http_build_query(['slno' => $slno, 'doc_no' => $docNo]));
-            }
+        $purchase = $this->documentIndex['purchasem'][$slno] ?? null;
+        $docNo = trim((string) ($purchase->docno ?? ''));
+        if ($docNo !== '' && in_array(strtoupper(trim((string) ($purchase->pr ?? 'P'))), ['P', 'E'], true)) {
+            return url('/purchase-bill/edit?' . http_build_query(['slno' => $slno, 'doc_no' => $docNo]));
         }
 
-        if ($this->hasTable('purchaserm')) {
-            $purchaseReturn = DB::table('purchaserm')
-                ->where('slno', $slno)
-                ->first(['docno']);
-            $docNo = trim((string) ($purchaseReturn->docno ?? ''));
-            if ($docNo !== '') {
-                return url('/purchase-return/edit?' . http_build_query(['slno' => $slno, 'doc_no' => $docNo]));
-            }
+        $returnDocNo = trim((string) ($this->documentIndex['purchaserm'][$slno]->docno ?? ''));
+        if ($returnDocNo !== '') {
+            return url('/purchase-return/edit?' . http_build_query(['slno' => $slno, 'doc_no' => $returnDocNo]));
         }
 
-        if ($this->hasTable('purchasem')) {
-            $expenseVoucher = DB::table('purchasem')
-                ->where('slno', $slno)
-                ->where('note', 'Expense Voucher')
-                ->first(['slno']);
-            if ($expenseVoucher) {
-                return url('/accounts/expense-voucher-entry?' . http_build_query(['slno' => $slno]));
-            }
+        if (isset($this->documentIndex['expense'][$slno])) {
+            return url('/accounts/expense-voucher-entry?' . http_build_query(['slno' => $slno]));
         }
 
         $voucherPrefix = strtoupper(substr(trim($vchno), 0, 2));

@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\Api\AuthController;
+use App\Http\Controllers\Api\DashboardController;
 use App\Http\Controllers\Api\MetaController;
 use App\Http\Controllers\Api\Reports\ReportController;
 use App\Http\Controllers\Api\Transactions\PurchaseBillController;
@@ -162,6 +163,15 @@ Route::middleware('api.auth')->prefix('meta')->group(function (): void {
     Route::get('/config', [MetaController::class, 'config']);
     Route::get('/routes', [MetaController::class, 'routes']);
 });
+
+/* ── Dashboard ──────────────────────────────────────────────────────────────
+|
+| Figures are computed from the ledger and registers using the conventions in
+| docs/accounting-posting-logic.md, and scoped to the caller's control level so a
+| user restricted to level 1 never sees level-2 totals (§86).
+*/
+Route::middleware(['api.auth', 'api.permission:MDI_DASHBOARD'])
+    ->get('/dashboard/summary', [DashboardController::class, 'summary']);
 
 /* ── Transactions ───────────────────────────────────────────────────────────
 |
