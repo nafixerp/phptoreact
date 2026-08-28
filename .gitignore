@@ -14,6 +14,22 @@ Thumbs.db
 !.env.example
 /auth.json
 
+# Keys must never be committed. A private key was found tracked in this
+# repository (see docs/migration/11-KNOWN-DEFECTS.md, D16); these patterns stop
+# another one being added.
+.ssh_tmp/
+*.pem
+*_rsa
+*_dsa
+*_ed25519
+*_ecdsa
+id_rsa*
+id_ed25519*
+*.p12
+*.pfx
+*.key
+!**/storage/*.key
+
 # ── Backend (Laravel) ─────────────────────────────────────────
 /backend/vendor
 /backend/node_modules
@@ -34,3 +50,9 @@ Thumbs.db
 
 # ── Migration working files ───────────────────────────────────
 /docs/migration/_*.json
+
+# ── Working artefacts ─────────────────────────────────────────
+# ~40 MB of intermediate PDF rendering output that was committed at the document
+# root. Moved to scratch-artifacts/ and ignored.
+/scratch-artifacts
+.tmp_pdf_*

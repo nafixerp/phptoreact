@@ -68,10 +68,17 @@ npm install && cp .env.example .env.local && npm run dev
 
 Full instructions, including production, in [`DEPLOYMENT.md`](DEPLOYMENT.md).
 
-> **Before a first sign-in**, read defect D3 in
-> [`docs/migration/11-KNOWN-DEFECTS.md`](docs/migration/11-KNOWN-DEFECTS.md). The production
-> permission table holds obsolete codes, so every non-superuser is denied every screen — in
-> the original system as much as in this one.
+> ### ⚠ Act on these before anything else
+>
+> **A private SSH key was committed to this repository** (`.ssh_tmp/id_rsa`). It has been
+> removed from the working tree, but it remains in git history and on the remote, so
+> **the key must be rotated** — deleting the file does not end the exposure. Defect D16.
+>
+> **The production permission table holds obsolete codes**, so every non-superuser is
+> denied every screen — in the original system as much as in this one. Defect D3.
+>
+> Both, with fifteen other findings, are in
+> [`docs/migration/11-KNOWN-DEFECTS.md`](docs/migration/11-KNOWN-DEFECTS.md).
 
 ## Documentation
 
@@ -91,7 +98,7 @@ Full instructions, including production, in [`DEPLOYMENT.md`](DEPLOYMENT.md).
 | [`docs/migration/08-ER-RELATIONSHIPS.md`](docs/migration/08-ER-RELATIONSHIPS.md) | The relationship model, recovered from 624 joins |
 | [`docs/migration/09-API-DESIGN.md`](docs/migration/09-API-DESIGN.md) | Envelope, auth, conventions |
 | [`docs/migration/10-DATA-MIGRATION-PLAN.md`](docs/migration/10-DATA-MIGRATION-PLAN.md) | Backup, apply, verify, roll back |
-| [`docs/migration/11-KNOWN-DEFECTS.md`](docs/migration/11-KNOWN-DEFECTS.md) | 15 defects found in the existing system |
+| [`docs/migration/11-KNOWN-DEFECTS.md`](docs/migration/11-KNOWN-DEFECTS.md) | 16 defects found in the existing system |
 
 Pre-existing domain documentation — the source of truth for business rules — is in
 [`docs/accounting-posting-logic.md`](docs/accounting-posting-logic.md),

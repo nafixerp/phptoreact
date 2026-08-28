@@ -17,6 +17,7 @@ Full detail in [`docs/migration/11-KNOWN-DEFECTS.md`](docs/migration/11-KNOWN-DE
 
 | # | Task | Why it blocks |
 |---|---|---|
+| 1.0 | **Rotate the leaked SSH key** (D16) | A private key was committed to this repository and is in its history and on the remote. It has been removed from the working tree, which does **not** end the exposure. Rotate it, audit where it was authorised, then purge the history. Do this first — it is the only item here that is actively exploitable by anyone who has ever cloned the repository. |
 | 1.1 | **Populate `userd` with `MDI_*` grants** (D3) | The production `userd` holds obsolete PowerBuilder codes. Until it is translated, every non-superuser gets 403 on every screen — in the old system as much as the new one. A `m_*` → `MDI_*` mapping is in `docs/migration/10-DATA-MIGRATION-PLAN.md`. |
 | 1.2 | **Decide on `API_REQUIRE_USER_CODE`** (D1) | Login currently accepts a password with no user code. Turning this on is a one-line change and a communication exercise. |
 | 1.3 | **Plan the password re-hash** (D2) | Passwords are reversibly encrypted. The transparent-upgrade path is designed but needs a column widening and a rollout window. |

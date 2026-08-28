@@ -299,6 +299,7 @@ SMOKE_PASSWORD=... node tools/browser-smoke.mjs
 - [ ] **Defect D3** resolved — `userd` holds `MDI_*` codes, or an `ADMIN` user exists
 - [ ] **Defect D1** decided — `API_REQUIRE_USER_CODE=true` unless there is a reason not to
 - [ ] **Defect D2** planned — passwords are reversibly encrypted until re-hashed
+- [ ] **Defect D16 acted on** — a private SSH key was committed to this repository. It has been removed from the tree, but **it is still in git history and must be rotated.** Removing the file does not end the exposure.
 
 The last three are conditions inherited from the existing system, not from this migration.
 They are described in [`docs/migration/11-KNOWN-DEFECTS.md`](docs/migration/11-KNOWN-DEFECTS.md).

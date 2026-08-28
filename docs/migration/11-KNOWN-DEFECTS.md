@@ -25,6 +25,7 @@ was changed, and why.
 | [D13](#d13) | Low | Day Book and Account Ledger issued ~10,000 queries per report | Yes — batched, output proven identical |
 | [D14](#d14) | Low | 50 menu items point at screens that were never implemented | No — rendered disabled |
 | [D15](#d15) | Low | 14 production tables are referenced nowhere in the source | No — documented |
+| [D16](#d16) | **Critical** | A private SSH key is committed to the repository | Removed from the tree — **the key must still be rotated** |
 
 ---
 
@@ -236,3 +237,38 @@ Two are worth calling out:
 
 **Disposition.** Not changed. Retained read-only and not exposed by the API. Evidence for
 each is tabulated in `03-DATABASE-DICTIONARY.md`.
+
+
+## D16 — A private SSH key is committed to the repository {#d16}
+
+**Observed.** `.ssh_tmp/id_rsa` is a tracked file containing an **OpenSSH private key**.
+
+**Reproduced.** `ssh-keygen -y -f .ssh_tmp/id_rsa` derives a valid public key, so this is a
+usable private key, not a placeholder. `git log -- .ssh_tmp/id_rsa` shows it entering the
+history in commit `b044020` ("initial changes") and it is present on the remote.
+
+**Impact.** Anyone with read access to this repository — now, or at any point since that
+commit — has the key. Wherever its public half is installed as an authorised key, they can
+authenticate as its owner.
+
+**Disposition.** The file has been **removed from the working tree and from tracking**, and
+`.gitignore` now refuses `id_rsa*`, `*.pem`, `*.key` and the other usual shapes so another
+cannot be added by accident.
+
+**That is not sufficient, and this must not be treated as closed.** Deleting a file removes
+it from future checkouts; it remains in every commit that contained it, in every clone, and
+in the remote. Three things are still required, in this order:
+
+1. **Rotate the key now.** Generate a new pair, install the new public key wherever the old
+   one is authorised, and remove the old public key. Do this first — it is what actually
+   ends the exposure, and it does not depend on anyone else.
+2. **Audit where the old key was used.** Check `authorized_keys` on every server, and any
+   deploy key or CI credential in the hosting provider. Look for authentications by that
+   key since the commit date.
+3. **Purge it from history**, with `git filter-repo` or BFG, then force-push and have every
+   clone re-cloned. Only worth doing after step 1, and it is disruptive — coordinate it.
+
+Also removed from tracking in the same change: about **40 MB** of intermediate PDF
+rendering output (`.tmp_pdf_contact/`, `.tmp_pdf_images/`, `.tmp_pdf_render/`,
+`.tmp_pdf_render_sheets/`, `.tmp_pdf_text/`) that had been committed at the document root.
+Working artefacts, not source. Moved to `scratch-artifacts/` and ignored.
