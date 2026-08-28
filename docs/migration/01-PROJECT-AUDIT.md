@@ -231,6 +231,10 @@ There are **no queue Job classes**, no failed-job handling in use, and no broadc
 | 07 | `07-CONTROLLER-INVENTORY.md` | All 220 controllers, 1,077 public methods, tables touched, transaction usage |
 | 08 | `08-ER-RELATIONSHIPS.md` | Implicit relationship model, cardinalities, master/detail/lookup classification |
 | 09 | `09-API-DESIGN.md` | REST conventions, response envelope, auth, pagination, error codes |
-| 10 | `10-DATA-MIGRATION-PLAN.md` | Backup, schema validation, row-count + FK + financial reconciliation, rollback |
-| — | `/MIGRATION_STATUS.md` | Per-module status board |
-| — | `/FEATURE_MAPPING.md` | Old feature → Laravel file → table → API → React page → status |
+| 10 | `10-DATA-MIGRATION-PLAN.md` | Backup, schema validation, row-count + integrity + financial reconciliation, rollback |
+| 11 | `11-KNOWN-DEFECTS.md` | 15 defects found in the existing system, with reproduction steps |
+| — | `/MIGRATION_STATUS.md` | Per-module status, derived from the code |
+| — | `/FEATURE_MAPPING.md` | All 373 screens → Laravel handler → tables → API → React route → status |
+| — | `/REMAINING-WORK.md` | What is left, in the order to do it |
+| — | `/TEST_STATUS.md` | Test suite, reconciliation results, browser smoke test |
+| — | `/DEPLOYMENT.md` | Development, production, backups, security checklist |
