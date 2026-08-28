@@ -1,10 +1,11 @@
 # Test Status
 
 ```
-cd backend && vendor/bin/phpunit
+cd backend  && vendor/bin/phpunit     # 60 tests · 3,031 assertions
+cd frontend && npm test               # 46 tests
 ```
 
-**31 tests · 2,959 assertions · green** (1 skipped by design — see below).
+**106 tests · 3,077 assertions · green** (1 skipped by design — see below).
 
 ---
 
@@ -14,10 +15,52 @@ cd backend && vendor/bin/phpunit
 |---|---:|---|
 | `Unit/ApiRouteGuardTest` | 7 | Backend authorization across **all 820** `/api/v1` routes |
 | `Unit/PermissionMatchTest` | 6 | The legacy path → permission matcher (pre-existing) |
+| `Feature/MasterCrudTest` | 16 | Master CRUD through HTTP: duplicate and referential guards, read-only enforcement, per-`ctype` permissions, audit writes |
+| `Feature/AccountingPostingTest` | 13 | The ledger invariants — balance, sign convention, orphans, voucher shape |
 | `Feature/AccountLedgerReportTest` | 3 | Batched document lookup equals the original per-row lookups |
 | `Feature/DayBookReportTest` | 3 | Batched particulars equal the original per-row rule; every voucher balances |
 | `Feature/ReorderLevelTest` | 10 | Reorder-level module (pre-existing) |
 | `Feature/ExampleTest` | 2 | The application boots; `/` redirects to `/login` |
+
+### Accounting invariants — `AccountingPostingTest`
+
+Asserted against the **existing data**, not against postings the test creates. These are
+properties the ledger must hold whichever system wrote it, so a migration that broke a
+posting rule would fail one of them:
+
+- every voucher's legs sum to zero (8,351 vouchers, all pass)
+- total debit equals total credit
+- no posting names an account that is not in `accountm`
+- no posting group lacks its `daybookpart` header
+- receipt, payment and journal vouchers each have legs on **both** sides
+- sales (`RS`) nets to a credit and purchases (`EP`) to a debit — an inverted sign
+  convention anywhere would show up here
+- round-off entries stay small; a large one means a real difference was absorbed rather
+  than a remainder
+- every sales bill **carrying an amount** has ledger postings
+
+That last one found a real condition and then explained it: bill `2627-00641` has no
+postings, but it also has no amount and no detail lines — a document number was allocated
+and nothing was entered. The assertion was narrowed to bills with an amount, and a separate
+test reports blank bills as a rate rather than failing on them.
+
+### Master CRUD — `MasterCrudTest`
+
+Exercised over HTTP against the real schema. The point is the guards, not the happy path:
+
+- a duplicate code is refused with a field-level message
+- a missing required field is refused with a field-level message
+- a code is upper-cased on the way in, because the legacy joins compare `UPPER(TRIM(...))`
+- deleting a group that still has items is refused with 409, and the group survives
+- a read-only account may read and may not write, and nothing is written when it tries
+- `/parties/S` requires `MDI_SUPPLIER_MASTER` — holding `MDI_CUSTOMER` is not enough
+- an unknown sort key falls back to the default rather than reaching SQL
+- `meta.total` is the full row count, not the page size
+- a write lands in **both** audit destinations: `audit_log` with its values, and `delpart`
+  in the wording the existing Update Log report expects
+
+Fixture rows are prefixed `ZZT` and removed in `tearDown`; the test writes only rows it
+created.
 
 ### Authorization coverage — `ApiRouteGuardTest`
 
@@ -141,12 +184,36 @@ correct — defect D3), read-only write blocking, and per-`ctype` party permissi
 
 ## Front end
 
-`vitest` and Testing Library are configured; **no specs are written yet.** The obvious
-starting points are the pure functions:
+```
+cd frontend && npm test
+```
 
-- `src/utils/format.js` — money, weight and date formatting, and the rounding that must
-  match what MySQL stores
-- `src/services/permissions.js` — grant checks and the *negative* behavioural flags
-  (`AFTERDATE` means "do **not** allow after-date entry", which is easy to invert)
+**46 tests, green.** They cover the pure functions where a silent bug would be most costly.
 
-This is listed in `REMAINING-WORK.md` §7.
+| Suite | Tests | What it holds down |
+|---|---:|---|
+| `utils/format.test.js` | 26 | Money, weight and date formatting; the Dr/Cr convention; rounding |
+| `services/permissions.test.js` | 20 | Grant checks and the *negative* behavioural flags |
+
+**These found a real bug.** `roundTo()` was implemented with `Number(x.toFixed(2))` and
+documented as avoiding binary floating-point error. It does not: `(1.005).toFixed(2)` is
+`"1.00"`, because 1.005 is stored as 1.00499999999999989 — the same trap as
+`Math.round(x * 100) / 100`. It now shifts through exponential notation, which operates on
+the decimal representation, and rounds half-away-from-zero to match PHP. Every case in the
+test was checked against PHP's `round()` and agrees:
+
+| | JS | PHP |
+|---|---|---|
+| `round(1.005, 2)` | 1.01 | 1.01 |
+| `round(2.675, 2)` | 2.68 | 2.68 |
+| `round(-2.5, 0)` | -3 | -3 |
+| `round(-0.125, 2)` | -0.13 | -0.13 |
+
+`Math.round` alone rounds -2.5 to **-2**, and in this schema a negative amount is a debit.
+
+The date tests cover the trap §65 warns about: `displayDate` splits the ISO string rather
+than constructing a `Date`, so a transaction date cannot shift across midnight through a
+timezone conversion, and `toIsoDate` reads a typed `03/04/2026` as 3 April rather than
+4 March.
+
+Component and workflow tests are still to write — `REMAINING-WORK.md` §7.

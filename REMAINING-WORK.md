@@ -21,6 +21,7 @@ Full detail in [`docs/migration/11-KNOWN-DEFECTS.md`](docs/migration/11-KNOWN-DE
 | 1.2 | **Decide on `API_REQUIRE_USER_CODE`** (D1) | Login currently accepts a password with no user code. Turning this on is a one-line change and a communication exercise. |
 | 1.3 | **Plan the password re-hash** (D2) | Passwords are reversibly encrypted. The transparent-upgrade path is designed but needs a column widening and a rollout window. |
 | 1.4 | **Confirm the maintenance scripts stay out of the document root** (D4) | They were moved to `legacy-maintenance-scripts/`. Any deployment script that copies the repository wholesale into a served directory would undo that. |
+| 1.5 | **Tidy blank sales bills** | The production data holds one bill with a number, no amount and no lines. Harmless, but each one consumes a number in a sequence expected to be gapless. `AccountingPostingTest` reports the rate. |
 
 ## 2. Reconcile the remaining modules
 
@@ -88,16 +89,21 @@ calls for. The original's import paths are in `NativeCustomerController::importC
 
 ## 7. Tests
 
-Present: authorization coverage (819 routes), Day Book, Account Ledger, reorder levels.
+Present: **106 tests, 3,077 assertions** — authorization coverage over all 820 routes,
+master CRUD guards, the accounting invariants, Day Book and Account Ledger equivalence, and
+the front-end formatting and permission logic.
 
 To add:
-- A master CRUD test per module, including the referential delete guards
-- Posting tests: a sale, a purchase, a receipt and a payment each produce a balanced `slno`
-  group with the expected accounts and signs
-- Cancellation tests: reversal restores stock and ledger, and the audit rows are written
-- Front-end tests: `vitest` is configured but no specs are written yet — the formatting
-  helpers (`utils/format.js`) and permission logic (`services/permissions.js`) are pure
-  functions and the obvious place to start
+- **Write-path posting tests.** The current accounting tests assert invariants over
+  existing data. What is missing is creating a sale, a purchase, a receipt and a payment
+  through the API and asserting the resulting `slno` group has the expected accounts,
+  signs and round-off leg. That needs a disposable database seeded with a minimal chart of
+  accounts — the fixture work is most of the effort.
+- **Cancellation tests.** A cancelled bill must reverse stock, ledger, tax and loyalty
+  atomically, and write the audit rows.
+- **Idempotency test.** The same `X-Idempotency-Key` posted twice must produce one voucher.
+- **Component tests.** `DataTable` sorting and paging callbacks, `AsyncSelect` keyboard
+  navigation, `Modal` focus trap, and the unsaved-changes guard.
 
 ## 8. Performance
 

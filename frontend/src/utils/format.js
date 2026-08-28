@@ -143,17 +143,32 @@ export function firstOfMonthIso() {
 }
 
 /**
- * Round exactly as the server will before storing.
+ * Round the way PHP's `round()` does, which is what the server will do before storing.
  *
- * Binary floating point cannot represent 0.145 exactly, so `Math.round(x * 100)`
- * can land a cent low. Formatting through `toFixed` first, which uses the decimal
- * representation, avoids that. Used wherever a computed figure is displayed next
- * to one the server produced.
+ * Two traps, both of which this avoids:
+ *
+ *   `Math.round(x * 100) / 100` — 1.005 * 100 is 100.49999999999999 in binary floating
+ *   point, so this returns 1.00.
+ *
+ *   `Number(x.toFixed(2))` — no better: (1.005).toFixed(2) is also "1.00", because 1.005
+ *   is stored as 1.00499999999999989.
+ *
+ * Shifting through exponential notation operates on the *decimal* representation, so
+ * `Number('1.005e2')` is exactly 100.5. Rounding is half-away-from-zero to match PHP;
+ * `Math.round` alone rounds -2.5 to -2, which would disagree with the server on a
+ * negative amount — and in this schema a negative amount is a debit.
  */
 export function roundTo(value, places = 2) {
   const n = toNumber(value);
   if (n === null) return 0;
-  return Number(Number(n).toFixed(places));
+  if (!Number.isFinite(n)) return 0;
+
+  const shifted = Number(`${n}e${places}`);
+  if (!Number.isFinite(shifted)) return n;
+
+  const rounded = shifted < 0 ? -Math.round(-shifted) : Math.round(shifted);
+
+  return Number(`${rounded}e-${places}`);
 }
 
 export function roundAmount(value) {
