@@ -1,6 +1,16 @@
 <?php
 
 use App\Http\Controllers\Api\AuthController;
+use App\Http\Controllers\Api\Masters\AccountController;
+use App\Http\Controllers\Api\Masters\CounterController;
+use App\Http\Controllers\Api\Masters\ItemController;
+use App\Http\Controllers\Api\Masters\ItemGroupController;
+use App\Http\Controllers\Api\Masters\ItemSubGroupController;
+use App\Http\Controllers\Api\Masters\PartyController;
+use App\Http\Controllers\Api\Masters\PurityTypeController;
+use App\Http\Controllers\Api\Masters\SalesmanController;
+use App\Http\Controllers\Api\Masters\StateController;
+use App\Http\Controllers\Api\Masters\StockTypeController;
 use Illuminate\Support\Facades\Route;
 
 /*
@@ -35,3 +45,130 @@ Route::middleware(['api.auth', 'api.permission'])->group(function (): void {
         Route::post('/logout-all', [AuthController::class, 'logoutAll']);
     });
 });
+
+/* ── Masters ────────────────────────────────────────────────────────────────
+|
+| First-class REST resources. Simple code/name masters are implemented natively
+| on LegacyMasterController; the complex ones (items, parties, accounts) read
+| natively but delegate their writes to the original controllers, because those
+| carry posting rules, code reservation and cascade logic that must not be
+| re-derived (§58, §108).
+*/
+Route::middleware('api.auth')->prefix('masters')->group(function (): void {
+
+    // Item group — itemgrp
+    Route::middleware('api.permission:MDI_GROUPS')->group(function (): void {
+        Route::get('/item-groups/options', [ItemGroupController::class, 'options']);
+        Route::apiResource('item-groups', ItemGroupController::class)->parameters(['item-groups' => 'code']);
+    });
+
+    // Item sub-group — itemsubgrp
+    Route::middleware('api.permission:MDI_SUB_GROUPS')->group(function (): void {
+        Route::get('/item-sub-groups/options', [ItemSubGroupController::class, 'options']);
+        Route::apiResource('item-sub-groups', ItemSubGroupController::class)->parameters(['item-sub-groups' => 'code']);
+    });
+
+    // Sales counters — counter
+    Route::middleware('api.permission:MDI_COUNTERS')->group(function (): void {
+        Route::get('/counters/options', [CounterController::class, 'options']);
+        Route::apiResource('counters', CounterController::class)->parameters(['counters' => 'code']);
+    });
+
+    // Stock types — stktype
+    Route::middleware('api.permission:MDI_STOCK_TYPE')->group(function (): void {
+        Route::get('/stock-types/options', [StockTypeController::class, 'options']);
+        Route::apiResource('stock-types', StockTypeController::class)->parameters(['stock-types' => 'code']);
+    });
+
+    // Salesmen — sman
+    Route::middleware('api.permission:MDI_SALESMAN_MASTER')->group(function (): void {
+        Route::get('/salesmen/options', [SalesmanController::class, 'options']);
+        Route::apiResource('salesmen', SalesmanController::class)->parameters(['salesmen' => 'code']);
+    });
+
+    // States — state (also the GST place-of-supply table)
+    Route::middleware('api.permission:MDI_STATES_ADDING')->group(function (): void {
+        Route::get('/states/options', [StateController::class, 'options']);
+        Route::apiResource('states', StateController::class)->parameters(['states' => 'code']);
+    });
+
+    // Purity / quality types — itemsqtype
+    Route::middleware('api.permission:MDI_PURITY_TYPE')->group(function (): void {
+        Route::get('/purity-types/options', [PurityTypeController::class, 'options']);
+        Route::get('/purity-types/{code}/usage', [PurityTypeController::class, 'usage']);
+        Route::post('/purity-types/{code}/rename', [PurityTypeController::class, 'rename']);
+        Route::apiResource('purity-types', PurityTypeController::class)->parameters(['purity-types' => 'code']);
+    });
+
+    // Item master — items
+    Route::middleware('api.permission:MDI_ITEM_MASTER')->group(function (): void {
+        Route::get('/items/options', [ItemController::class, 'options']);
+        Route::get('/items/search', [ItemController::class, 'search']);
+        Route::get('/items/{code}/exists', [ItemController::class, 'exists']);
+        Route::post('/items/{code}/rename', [ItemController::class, 'rename']);
+        Route::apiResource('items', ItemController::class)->parameters(['items' => 'code']);
+    });
+
+    // Chart of accounts — accountm / accountg / accountgbs
+    Route::middleware('api.permission:MDI_ACCOUNTS_MASTER')->group(function (): void {
+        Route::get('/accounts/search', [AccountController::class, 'search']);
+        Route::get('/accounts/groups', [AccountController::class, 'groups']);
+        Route::post('/accounts/groups', [AccountController::class, 'saveGroup']);
+        Route::get('/accounts/bs-heads', [AccountController::class, 'bsHeads']);
+        Route::post('/accounts/bs-heads', [AccountController::class, 'saveBsHead']);
+        Route::get('/accounts/{code}/validate', [AccountController::class, 'validateCode']);
+        Route::apiResource('accounts', AccountController::class)->parameters(['accounts' => 'code']);
+    });
+
+    /*
+    | Parties — clients. One table, seven roles, seven permissions.
+    | The permission is declared per {type} segment rather than resolved from the path,
+    | so `/parties/S` requires MDI_SUPPLIER_MASTER and `/parties/C` requires MDI_CUSTOMER,
+    | matching what Permission::matchPermissionForRequest() does for `/customer?type=S`.
+    */
+    Route::middleware('api.permission')->get('/parties/types', [PartyController::class, 'types']);
+    foreach ([
+        'C' => 'MDI_CUSTOMER',
+        'S' => 'MDI_SUPPLIER_MASTER',
+        'G' => 'MDI_GOLDSMITH_MASTER',
+        'R' => 'MDI_REFINER_MASTER',
+        'J' => 'MDI_JEWELLERY_MASTER',
+        'D' => 'MDI_DEPOSITOR_MASTER',
+        'F' => 'MDI_STAFF_MASTER',
+    ] as $partyType => $partyPermission) {
+        Route::middleware('api.permission:' . $partyPermission)
+            ->prefix('parties/' . $partyType)
+            ->group(function () use ($partyType): void {
+                Route::get('/', [PartyController::class, 'index'])->defaults('type', $partyType);
+                Route::get('/next-code', [PartyController::class, 'nextCode'])->defaults('type', $partyType);
+                Route::get('/search', [PartyController::class, 'search'])->defaults('type', $partyType);
+                Route::get('/check-phone', [PartyController::class, 'checkPhone'])->defaults('type', $partyType);
+                Route::get('/check-id-no', [PartyController::class, 'checkIdNo'])->defaults('type', $partyType);
+                Route::post('/', [PartyController::class, 'store'])->defaults('type', $partyType);
+                Route::get('/{code}', [PartyController::class, 'show'])->defaults('type', $partyType);
+                Route::put('/{code}', [PartyController::class, 'update'])->defaults('type', $partyType);
+                Route::delete('/{code}', [PartyController::class, 'destroy'])->defaults('type', $partyType);
+            });
+    }
+});
+
+/* ── Legacy JSON endpoints, under token auth ────────────────────────────────
+|
+| The 625 endpoints the pre-migration Blade views already called with fetch(),
+| mounted here at /api/v1/legacy/... behind the same bearer-token authentication
+| and permission guard as everything else.
+|
+| Why: they carry the whole of the existing business logic — posting rules, tax
+| maths, stock movement, report queries. Re-implementing them would risk silent
+| divergence, which §58 and §108 of the migration brief forbid. React consumes
+| them directly, so no feature is unavailable while modules are promoted to
+| first-class REST resources above.
+|
+| The permission required for each is resolved by the same
+| Permission::matchPermissionForRequest() the legacy web middleware uses, so
+| these are no less protected here than they were before.
+*/
+Route::middleware(['api.auth', 'api.permission'])
+    ->prefix('legacy')
+    ->name('legacy.')
+    ->group(base_path('routes/legacy-api.php'));

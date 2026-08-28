@@ -14,10 +14,20 @@ use Throwable;
 /**
  * Backend authorization for every API route (§9, §114 of the migration brief).
  *
- * The required permission is resolved by the *same* {@see Permission::matchPermissionForRequest()}
- * the web middleware uses, so a route's permission is identical in both systems. Hiding a button in
- * React is presentation only — this guard is what actually protects the data.
+ * The required permission is resolved in two ways:
  *
+ *  1. **Declared on the route** — `->middleware('api.permission:MDI_GROUPS')`. Used by the
+ *     first-class REST resources, whose paths (`masters/item-groups`) deliberately differ
+ *     from the legacy web paths (`groups`) and so cannot be matched by pattern.
+ *  2. **Resolved by the legacy matcher** — {@see Permission::matchPermissionForRequest()},
+ *     the *same* function the web middleware uses. This covers every route under
+ *     `/api/v1/legacy/`, so those endpoints are guarded identically in both systems.
+ *
+ * A route that declares nothing and matches nothing is open to any authenticated user;
+ * `ApiPermissionCoverageTest` asserts that the only such routes are the ones listed in
+ * {@see self::ALWAYS_ALLOWED}, so a new endpoint cannot be added unguarded by accident.
+ *
+ * Hiding a button in React is presentation only — this guard is what protects the data.
  * It also enforces the legacy `READONLY` grant: a read-only user may not issue a write verb.
  */
 class ApiPermissionGuard
@@ -38,7 +48,7 @@ class ApiPermissionGuard
         'api/v1/meta/config',
     ];
 
-    public function handle(Request $request, Closure $next): Response
+    public function handle(Request $request, Closure $next, ?string $permission = null): Response
     {
         $path = trim($request->path(), '/');
         $user = $request->user();
@@ -70,7 +80,10 @@ class ApiPermissionGuard
             return $next($request);
         }
 
-        $required = Permission::matchPermissionForRequest($this->legacyRequest($request));
+        $required = $permission !== null && $permission !== ''
+            ? strtoupper(trim($permission))
+            : Permission::matchPermissionForRequest($this->legacyRequest($request));
+
         if ($required === null) {
             return $next($request);
         }
@@ -84,18 +97,48 @@ class ApiPermissionGuard
     }
 
     /**
-     * `Permission::matchPermissionForRequest()` matches against legacy web paths
-     * (`sales-bill/...`, `api/customer/...`). API routes carry a `/api/v1/` prefix,
-     * so a request with the legacy-shaped path is handed to the matcher.
+     * Resolve the permission a request would require, without enforcing it. Used by the
+     * coverage test and by `GET /api/v1/meta/routes`.
      */
-    private function legacyRequest(Request $request): Request
+    public static function permissionFor(Request $request, ?string $declared = null): ?string
     {
-        $path = preg_replace('#^api/v1/#i', '', trim($request->path(), '/')) ?? '';
+        if ($declared !== null && $declared !== '') {
+            return strtoupper(trim($declared));
+        }
+
+        return Permission::matchPermissionForRequest(self::asLegacyPath($request));
+    }
+
+    /**
+     * Rewrite an API path into the exact legacy path the matcher was written against.
+     *
+     *   api/v1/legacy/sales-bill/get  →  api/sales-bill/get   (the web twin, verbatim)
+     *   api/v1/reports/day-book       →  reports/day-book
+     *
+     * Keeping the `api/` prefix on the mirrored routes is load-bearing. Five permission
+     * groups are declared *only* as `api/...` patterns — `api/whatsapp*`, `api/gstr*`,
+     * `api/payroll*`, `api/branch*`, `api/scale*` — with no bare equivalent. Strip the
+     * prefix and those endpoints silently resolve to no permission, which would make the
+     * React front end a way around the web application's own access control.
+     * `ApiRouteGuardTest::test_mirrored_legacy_routes_require_the_same_permission_as_their_web_twin()`
+     * fails if this drifts.
+     */
+    private static function asLegacyPath(Request $request): Request
+    {
+        $path = trim($request->path(), '/');
+        $path = preg_replace('#^api/v1/legacy/#i', 'api/', $path) ?? $path;
+        $path = preg_replace('#^api/v1/#i', '', $path) ?? $path;
 
         $clone = Request::create('/' . ltrim($path, '/'), $request->method(), $request->query());
         $clone->merge($request->all());
 
         return $clone;
+    }
+
+    /** @see self::asLegacyPath() */
+    private function legacyRequest(Request $request): Request
+    {
+        return self::asLegacyPath($request);
     }
 
     /** @return list<string> */
