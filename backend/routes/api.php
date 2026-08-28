@@ -1,6 +1,11 @@
 <?php
 
 use App\Http\Controllers\Api\AuthController;
+use App\Http\Controllers\Api\MetaController;
+use App\Http\Controllers\Api\Reports\ReportController;
+use App\Http\Controllers\Api\Transactions\PurchaseBillController;
+use App\Http\Controllers\Api\Transactions\SalesBillController;
+use App\Http\Controllers\Api\Transactions\VoucherController;
 use App\Http\Controllers\Api\Masters\AccountController;
 use App\Http\Controllers\Api\Masters\CounterController;
 use App\Http\Controllers\Api\Masters\ItemController;
@@ -150,6 +155,122 @@ Route::middleware('api.auth')->prefix('masters')->group(function (): void {
                 Route::delete('/{code}', [PartyController::class, 'destroy'])->defaults('type', $partyType);
             });
     }
+});
+
+/* ── Session-wide configuration ─────────────────────────────────────────── */
+Route::middleware('api.auth')->prefix('meta')->group(function (): void {
+    Route::get('/config', [MetaController::class, 'config']);
+    Route::get('/routes', [MetaController::class, 'routes']);
+});
+
+/* ── Transactions ───────────────────────────────────────────────────────────
+|
+| Reads (lists, lookups) are served here so they paginate in SQL. Writes delegate
+| to the original controllers — those carry the posting rules, numbering, stock
+| movement and reversal logic that §58 and §108 forbid re-deriving. Saves accept
+| an `X-Idempotency-Key` header so a double-click cannot post two vouchers (§64).
+*/
+Route::middleware('api.auth')->prefix('transactions')->group(function (): void {
+
+    // Sales invoice — salesm / salesd
+    Route::middleware('api.permission:MDI_SALES_BILL_NEW')->prefix('sales-bills')->group(function (): void {
+        Route::get('/', [SalesBillController::class, 'index']);
+        Route::get('/init', [SalesBillController::class, 'init']);
+        Route::get('/next-number', [SalesBillController::class, 'nextNumber']);
+        Route::get('/check-number', [SalesBillController::class, 'checkNumber']);
+        Route::get('/customers', [SalesBillController::class, 'customerSearch']);
+        Route::get('/customers/{code}', [SalesBillController::class, 'customerDetails']);
+        Route::get('/item-lookup', [SalesBillController::class, 'itemLookup']);
+        Route::post('/recalculate', [SalesBillController::class, 'recalculate']);
+        Route::post('/', [SalesBillController::class, 'store']);
+        Route::get('/{billNo}', [SalesBillController::class, 'show']);
+    });
+    Route::middleware('api.permission:MDI_SALES_BILL_EDIT')
+        ->put('/sales-bills/{billNo}', [SalesBillController::class, 'update']);
+    Route::middleware('api.permission:MDI_SALES_BILL_CANCEL')
+        ->post('/sales-bills/{billNo}/cancel', [SalesBillController::class, 'cancel']);
+    Route::middleware('api.permission:MDI_SALES_BILL_CONFIRMATION')
+        ->post('/sales-bills/{billNo}/confirm', [SalesBillController::class, 'confirm']);
+    /*
+    | E-invoice / e-way bill generation sits on the sales screen, and the legacy
+    | /api/sales-bill/einvoice route resolves to MDI_SALES_BILL_NEW. MDI_EINVOICE_REGISTER
+    | gates the separate register screen, not generation, so it is not used here.
+    */
+    Route::middleware('api.permission:MDI_SALES_BILL_NEW')->group(function (): void {
+        Route::post('/sales-bills/{billNo}/e-invoice', [SalesBillController::class, 'eInvoice']);
+        Route::post('/sales-bills/{billNo}/e-way-bill', [SalesBillController::class, 'eWayBill']);
+    });
+
+    // Purchase invoice — purchasem / purchased
+    Route::middleware('api.permission:MDI_PURCHASE_BILL')->prefix('purchase-bills')->group(function (): void {
+        Route::get('/', [PurchaseBillController::class, 'index']);
+        Route::get('/next-number', [PurchaseBillController::class, 'nextNumber']);
+        Route::get('/suppliers', [PurchaseBillController::class, 'supplierSearch']);
+        Route::get('/suppliers/{code}', [PurchaseBillController::class, 'supplierDetails']);
+        Route::get('/item-lookup', [PurchaseBillController::class, 'itemLookup']);
+        Route::post('/recalculate', [PurchaseBillController::class, 'recalculate']);
+        Route::post('/', [PurchaseBillController::class, 'store']);
+        Route::get('/{docNo}', [PurchaseBillController::class, 'show']);
+    });
+    /*
+    | Purchase edit and cancel use MDI_PURCHASE_BILL, not finer-grained codes.
+    | The permission catalogue has no MDI_PURCHASE_BILL_EDIT / _CANCEL, and
+    | Permission::matchPermissionForRequest() returns MDI_PURCHASE_BILL for
+    | /api/purchase-bill/save and /api/purchase-bill/cancel alike. Inventing stricter
+    | codes here would lock out users who can edit purchases today (§58).
+    */
+    Route::middleware('api.permission:MDI_PURCHASE_BILL')->group(function (): void {
+        Route::put('/purchase-bills/{docNo}', [PurchaseBillController::class, 'update']);
+        Route::post('/purchase-bills/{docNo}/cancel', [PurchaseBillController::class, 'cancel']);
+    });
+
+    /*
+    | Receipt / Payment / Journal vouchers. The permission for each is exactly what
+    | Permission::matchPermissionForRequest() returns for the legacy /api/accounts/receipt,
+    | /api/accounts/payment and /api/accounts/journal paths — verified, not assumed.
+    |
+    | Sales edit and cancel above use MDI_SALES_BILL_EDIT / MDI_SALES_BILL_CANCEL. In the
+    | legacy app the save endpoint itself resolves to MDI_SALES_BILL_NEW, but edit and
+    | cancel mode are only reachable through the edit-picker and cancel-picker screens,
+    | which those two codes gate. Declaring them on PUT and /cancel reproduces the
+    | effective behaviour rather than tightening it.
+    */
+    foreach ([
+        'receipt' => 'MDI_ACCOUNTS_RECEIPT',
+        'payment' => 'MDI_ACCOUNTS_PAYMENT',
+        'journal' => 'MDI_ACCOUNTS_JOURNAL',
+    ] as $voucherType => $voucherPermission) {
+        Route::middleware('api.permission:' . $voucherPermission)
+            ->prefix('vouchers/' . $voucherType)
+            ->group(function () use ($voucherType): void {
+                Route::get('/', [VoucherController::class, 'index'])->defaults('type', $voucherType);
+                Route::get('/init', [VoucherController::class, 'init'])->defaults('type', $voucherType);
+                Route::get('/navigate', [VoucherController::class, 'navigate'])->defaults('type', $voucherType);
+                Route::get('/accounts', [VoucherController::class, 'accounts'])->defaults('type', $voucherType);
+                Route::get('/accounts/{code}', [VoucherController::class, 'account'])->defaults('type', $voucherType);
+                Route::post('/', [VoucherController::class, 'store'])->defaults('type', $voucherType);
+                Route::get('/{voucher}', [VoucherController::class, 'show'])->defaults('type', $voucherType);
+                Route::put('/{voucher}', [VoucherController::class, 'update'])->defaults('type', $voucherType);
+                Route::delete('/{voucher}', [VoucherController::class, 'destroy'])->defaults('type', $voucherType);
+            });
+    }
+});
+
+/* ── Reports ────────────────────────────────────────────────────────────────
+|
+| One proxy over the 122 catalogued reports in config/reports.php. Each entry names
+| the legacy controller that owns the query; the proxy runs it and returns the data
+| its Blade view would have rendered, so the figures are produced by the same SQL the
+| business already reconciles against (§93, §55). Each report's own permission is
+| enforced inside the controller against config/reports.php, and the catalogue is
+| filtered to what the caller may see (§87, §88).
+*/
+Route::middleware(['api.auth', 'api.permission:MDI_DASHBOARD'])->prefix('reports')->group(function (): void {
+    Route::get('/', [ReportController::class, 'index']);
+});
+Route::middleware('api.auth')->prefix('reports')->group(function (): void {
+    Route::get('/{key}', [ReportController::class, 'show']);
+    Route::get('/{key}/export', [ReportController::class, 'export']);
 });
 
 /* ── Legacy JSON endpoints, under token auth ────────────────────────────────

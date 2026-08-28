@@ -43,6 +43,12 @@ class ApiRouteGuardTest extends TestCase
         'api/v1/meta/config',
         'api/v1/meta/routes',
         'api/v1/masters/parties/types',
+
+        // 122 reports share one path, so the route cannot declare a single permission.
+        // Each report's own MDI_* code is enforced inside ReportController::authorize()
+        // against the same `userd` grants; see test_every_catalogued_report_declares_a_permission().
+        'api/v1/reports/{key}',
+        'api/v1/reports/{key}/export',
     ];
 
     public function test_every_api_route_except_the_public_ones_requires_authentication(): void
@@ -208,6 +214,55 @@ class ApiRouteGuardTest extends TestCase
         }
 
         $this->assertSame([], $unknown, "Unknown permission codes declared on routes:\n" . implode("\n", array_unique($unknown)));
+    }
+
+    /**
+     * The report proxy is exempt from the route-level permission check, so its own
+     * authorization has to be verified separately: every catalogued report must name a
+     * permission, and that permission must exist.
+     */
+    public function test_every_catalogued_report_declares_a_known_permission(): void
+    {
+        $catalogue = \App\Enums\Permission::all();
+        $reports = (array) config('reports');
+
+        $this->assertNotEmpty($reports, 'config/reports.php is empty — the report catalogue failed to load.');
+
+        $missing = [];
+        $unknown = [];
+
+        foreach ($reports as $key => $report) {
+            $permission = $report['permission'] ?? null;
+
+            if ($permission === null || $permission === '') {
+                $missing[] = $key;
+                continue;
+            }
+
+            if (!array_key_exists($permission, $catalogue)) {
+                $unknown[] = $key . ' → ' . $permission;
+            }
+        }
+
+        $this->assertSame([], $missing, "Reports with no permission (they would be readable by any user):\n" . implode("\n", $missing));
+        $this->assertSame([], $unknown, "Reports naming a permission that is not in the catalogue:\n" . implode("\n", $unknown));
+    }
+
+    /** Every catalogued report must point at a controller method that exists. */
+    public function test_every_catalogued_report_points_at_a_real_controller_method(): void
+    {
+        $broken = [];
+
+        foreach ((array) config('reports') as $key => $report) {
+            $controller = $report['controller'] ?? '';
+            $method = $report['method'] ?? 'index';
+
+            if (!class_exists($controller) || !method_exists($controller, $method)) {
+                $broken[] = $key . ' → ' . $controller . '@' . $method;
+            }
+        }
+
+        $this->assertSame([], $broken, "Reports pointing at a missing controller or method:\n" . implode("\n", $broken));
     }
 
     /** @return list<Route> */

@@ -2,18 +2,24 @@
 
 namespace Tests\Feature;
 
-// use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
 class ExampleTest extends TestCase
 {
     /**
-     * A basic test example.
+     * The application boots and its root route answers.
+     *
+     * `/` redirects to `/login` for an anonymous visitor — that is the application's
+     * actual behaviour, and asserting 200 here (as the Laravel skeleton's default test
+     * did) failed against this project from the day the login screen was added.
      */
-    public function test_the_application_returns_a_successful_response(): void
+    public function test_the_root_route_sends_an_anonymous_visitor_to_the_login_screen(): void
     {
-        $response = $this->get('/');
+        $this->get('/')->assertRedirect('/login');
+    }
 
-        $response->assertStatus(200);
+    public function test_the_health_check_endpoint_answers(): void
+    {
+        $this->get('/up')->assertOk();
     }
 }
