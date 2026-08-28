@@ -46,8 +46,22 @@ return new class extends Migration
         // Intentionally left as no-op. Reverting to older smaller widths is unsafe.
     }
 
+    /**
+     * The connections these legacy-table changes apply to.
+     *
+     * Returns nothing unless the application is actually running on MySQL. The tables
+     * involved (`salesm`, `daybook`, `barcode`, …) belong to the imported legacy schema
+     * and the statements use MySQL-specific syntax, so on any other driver there is
+     * nothing to do — and reaching for a `mysql` connection that is not configured
+     * throws, which is what made `php artisan migrate` fail on a fresh SQLite database
+     * and broke CI.
+     */
     private function connectionsToUpdate(): array
     {
+        if (Config::get('database.default') !== 'mysql') {
+            return [];
+        }
+
         $connections = ['mysql'];
         $secondaryDatabase = $this->configuredSecondaryDatabase();
         if ($secondaryDatabase === '') {

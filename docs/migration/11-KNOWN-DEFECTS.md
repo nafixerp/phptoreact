@@ -26,6 +26,7 @@ was changed, and why.
 | [D14](#d14) | Low | 50 menu items point at screens that were never implemented | No — rendered disabled |
 | [D15](#d15) | Low | 14 production tables are referenced nowhere in the source | No — documented |
 | [D16](#d16) | **Critical** | A private SSH key is committed to the repository | Removed from the tree — **the key must still be rotated** |
+| [D17](#d17) | Medium | CI has never been able to install dependencies | Yes — fixed |
 
 ---
 
@@ -272,3 +273,44 @@ Also removed from tracking in the same change: about **40 MB** of intermediate P
 rendering output (`.tmp_pdf_contact/`, `.tmp_pdf_images/`, `.tmp_pdf_render/`,
 `.tmp_pdf_render_sheets/`, `.tmp_pdf_text/`) that had been committed at the document root.
 Working artefacts, not source. Moved to `scratch-artifacts/` and ignored.
+
+
+## D17 — CI has never been able to install dependencies {#d17}
+
+**Observed.** The `Laravel` workflow could not complete `composer install`. Three separate
+causes, each of which alone is fatal:
+
+1. **The PHP version was wrong.** The workflow pinned `php-version: '8.0'`, but
+   `composer.json` requires `"php": "^8.2"`. Composer refuses before installing anything.
+   This predates the migration — the workflow could never have passed as written.
+2. **The paths were wrong after the restructure.** Moving the Laravel application into
+   `backend/` left the workflow looking for `.env.example`, `composer.json` and `artisan`
+   at the repository root. **This one is mine**, introduced by the restructure.
+3. **The lockfile pinned an unfetchable version.** `nette/utils` was locked at `v4.1.2`,
+   whose upstream tag has since been recreated, so composer fails with
+   `fatal: reference is not a tree`. Reproduced from a clean cache with `--prefer-dist`,
+   so it is not a local artefact.
+
+A fourth surfaced once the first three were fixed: **two migrations reached for a `mysql`
+connection unconditionally**. `add_secondary_sync_indexes` and
+`widen_legacy_sync_docno_columns` call `Schema::connection('mysql')` regardless of the
+configured driver, so `php artisan migrate` threw on a fresh SQLite database — which is
+what the test suite uses. Same class of defect as D10, and it means `artisan migrate` has
+never worked on a non-MySQL connection.
+
+**Disposition.** **Fixed**, and verified by reproducing the whole job locally from a clean
+checkout and a clean composer cache before pushing:
+
+- PHP bumped to 8.2, matching what `composer.json` actually requires.
+- Both jobs given `working-directory: backend` / `frontend`.
+- `nette/utils` bumped to `v4.1.5` — **the only package that moves**. Regenerating the
+  whole lock would have carried 52 packages including a Symfony major, which does not
+  belong in a migration PR.
+- The two migrations now return early unless the default connection is MySQL. The tables
+  they touch belong to the imported legacy schema and the statements use MySQL-specific
+  syntax, so on any other driver there is nothing to do.
+- A second job runs the front-end tests and build, which nothing was checking.
+
+Result from the clean simulation: 36 migrations apply on bare SQLite, and
+`php artisan test` reports **25 passed, 35 skipped** — the skips being the tests that need
+a company database, which CI does not have.

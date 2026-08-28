@@ -98,7 +98,7 @@ Full instructions, including production, in [`DEPLOYMENT.md`](DEPLOYMENT.md).
 | [`docs/migration/08-ER-RELATIONSHIPS.md`](docs/migration/08-ER-RELATIONSHIPS.md) | The relationship model, recovered from 624 joins |
 | [`docs/migration/09-API-DESIGN.md`](docs/migration/09-API-DESIGN.md) | Envelope, auth, conventions |
 | [`docs/migration/10-DATA-MIGRATION-PLAN.md`](docs/migration/10-DATA-MIGRATION-PLAN.md) | Backup, apply, verify, roll back |
-| [`docs/migration/11-KNOWN-DEFECTS.md`](docs/migration/11-KNOWN-DEFECTS.md) | 16 defects found in the existing system |
+| [`docs/migration/11-KNOWN-DEFECTS.md`](docs/migration/11-KNOWN-DEFECTS.md) | 17 defects found, with reproduction steps |
 
 Pre-existing domain documentation — the source of truth for business rules — is in
 [`docs/accounting-posting-logic.md`](docs/accounting-posting-logic.md),
